@@ -267,6 +267,51 @@ Add-Type -AssemblyName PresentationFramework
     return {"ok": True, "result": "Đã hiện hộp thoại chặn shutdown"}
 
 
+# ---------- UPDATE AN TOÀN QUA LAUNCHER ----------
+async def do_update(url: str) -> dict:
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as r:
+            code = r.read().decode("utf-8")
+        if "async def run" not in code:
+            return {"ok": False, "error": "Nội dung không hợp lệ"}
+        if getattr(sys, "frozen", False):
+            return {"ok": False, "error": "Không hỗ trợ update khi chạy .exe"}
+
+        target = Path(os.path.abspath(__file__))
+        backup = target.with_suffix(".bak")
+        backup.write_text(target.read_text(encoding="utf-8", errors="replace"), encoding="utf-8")
+        target.write_text(code, encoding="utf-8")
+
+        launcher = f'''
+import time, subprocess, sys, os
+time.sleep(1.5)
+py = {repr(sys.executable)}
+script = {repr(str(target))}
+backup = {repr(str(backup))}
+p = subprocess.Popen([py, script], creationflags=0x08000000 if os.name=="nt" else 0)
+time.sleep(2)
+if p.poll() is not None:
+    try:
+        os.replace(backup, script)
+    except Exception:
+        pass
+    subprocess.Popen([py, script])
+'''
+        launcher_path = Path(os.environ.get("TEMP", ".")) / "agent_launcher.py"
+        launcher_path.write_text(launcher, encoding="utf-8")
+
+        subprocess.Popen(
+            [sys.executable, str(launcher_path)],
+            creationflags=0x00000008 if os.name == "nt" else 0
+        )
+
+        asyncio.get_event_loop().call_later(1.0, lambda: os._exit(0))
+        return {"ok": True, "result": "Đã update, đang khởi động lại qua launcher an toàn"}
+    except Exception as e:
+        return {"ok": False, "error": str(e)}
+
+
 # ---------- CÁC HÀM XỬ LÝ KHÁC ----------
 async def do_unstart(arg: str = "") -> dict:
     global CURRENT_TASK, CURRENT_PROC
@@ -538,22 +583,6 @@ async def do_lock() -> dict:
 async def do_shutdown(arg: str) -> dict:
     rc, out, err = await run_subprocess_timeout(f"shutdown {arg}", 10)
     return {"ok": rc == 0, "result": out + err}
-
-
-async def do_update(url: str) -> dict:
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=15) as r:
-            code = r.read().decode("utf-8")
-        if "async def run" not in code:
-            return {"ok": False, "error": "Nội dung không hợp lệ"}
-        if getattr(sys, "frozen", False):
-            return {"ok": False, "error": "Không hỗ trợ update khi chạy .exe"}
-        Path(os.path.abspath(__file__)).write_text(code, encoding="utf-8")
-        asyncio.get_event_loop().call_later(1.0, lambda: os.execv(sys.executable, [sys.executable] + sys.argv))
-        return {"ok": True, "result": "Đã update, restart"}
-    except Exception as e:
-        return {"ok": False, "error": str(e)}
 
 
 async def do_volume(arg: str) -> dict:
